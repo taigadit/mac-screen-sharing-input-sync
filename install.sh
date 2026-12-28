@@ -190,6 +190,17 @@ case "$LANG_CODE" in
         ;;
 esac
 
+# Ask y/n from the terminal: with `curl | bash`, stdin is the script itself.
+# Without a terminal, REPLY stays empty (treated as "no").
+# 從終端機讀取回答；用 curl | bash 執行時 stdin 是腳本本身，不能直接 read
+ask() {
+    REPLY=""
+    if { : < /dev/tty; } 2>/dev/null; then
+        read -p "$1" -n 1 -r < /dev/tty || true
+        echo
+    fi
+}
+
 echo ""
 echo "=========================================="
 echo "  $MSG_TITLE"
@@ -216,7 +227,7 @@ if [ -d "/Applications/Hammerspoon.app" ]; then
     echo "$MSG_HS_INSTALLED"
 else
     echo "$MSG_HS_INSTALLING"
-    brew install --cask hammerspoon
+    brew install --cask hammerspoon < /dev/null
     echo "$MSG_HS_DONE"
 fi
 
@@ -227,8 +238,7 @@ mkdir -p ~/.hammerspoon
 # Check existing config and ask user
 if [ -f ~/.hammerspoon/init.lua ]; then
     echo "$MSG_FOUND_EXISTING"
-    read -p "$MSG_OVERWRITE_PROMPT" -n 1 -r
-    echo
+    ask "$MSG_OVERWRITE_PROMPT"
     if [[ $REPLY =~ ^[Yy]$ ]]; then
         echo "$MSG_BACKUP"
         cp ~/.hammerspoon/init.lua ~/.hammerspoon/init.lua.backup.$(date +%Y%m%d%H%M%S)
@@ -294,8 +304,7 @@ echo "=========================================="
 echo ""
 
 # Ask to open Hammerspoon
-read -p "$MSG_OPEN_HS" -n 1 -r
-echo
+ask "$MSG_OPEN_HS"
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     open -a Hammerspoon
     echo ""

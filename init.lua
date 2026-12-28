@@ -28,17 +28,16 @@ local WEBSITE = "https://www.dajiade.com"
 local LICENSE = "MIT License"
 
 local sshCmd = "/usr/bin/ssh"
-local lastTrigger = 0
-local cooldown = 0.1
-local lastLocalInput = nil
 local menubar = nil
 local enabled = true  -- 同步開關
 
--- macism 路徑
-local macismPaths = {
-    "/opt/homebrew/bin/macism",  -- Apple Silicon
-    "/usr/local/bin/macism"       -- Intel
-}
+-- 遠端 macism 的搜尋路徑（Apple Silicon 與 Intel 的 Homebrew 位置不同，由遠端自己找）
+local remotePath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+local sshTimeout = 10        -- 秒，SSH 卡住時強制結束
+local alertInterval = 10     -- 秒，同一台主機的失敗提示間隔
+
+-- 每台主機的同步狀態：{ ["主機名"] = { remote, desired, task, lastAlert } }
+local syncStates = {}
 
 -- 主機對應表：{ ["主機名"] = { ssh = "user@ip", mode = "toggle" 或 "macism" } }
 local hostMap = {}
@@ -112,6 +111,7 @@ local i18n = {
         resumeSync = "▶️ 開始同步",
         syncEnabled = "同步已開啟",
         syncDisabled = "同步已暫停",
+        syncFailed = "同步失敗",
         loaded = "螢幕共享輸入法同步工具已載入",
         mode = "模式：SSH（搭配 ControlMaster 更快）",
         clickMenubar = "點選單列 ⌨️ 圖示管理設定",
@@ -152,6 +152,7 @@ local i18n = {
         resumeSync = "▶️ 开始同步",
         syncEnabled = "同步已开启",
         syncDisabled = "同步已暂停",
+        syncFailed = "同步失败",
         loaded = "屏幕共享输入法同步工具已加载",
         mode = "模式：SSH（搭配 ControlMaster 更快）",
         clickMenubar = "点击菜单栏 ⌨️ 图标管理设置",
@@ -192,6 +193,7 @@ local i18n = {
         resumeSync = "▶️ Resume Sync",
         syncEnabled = "Sync enabled",
         syncDisabled = "Sync paused",
+        syncFailed = "Sync failed",
         loaded = "Screen Sharing Input Sync loaded",
         mode = "Mode: SSH (faster with ControlMaster)",
         clickMenubar = "Click menubar ⌨️ icon to manage settings",
@@ -232,6 +234,7 @@ local i18n = {
         resumeSync = "▶️ 同期を再開",
         syncEnabled = "同期が有効になりました",
         syncDisabled = "同期が一時停止されました",
+        syncFailed = "同期に失敗しました",
         loaded = "画面共有入力同期ツールが読み込まれました",
         mode = "モード：SSH（ControlMaster使用で高速化）",
         clickMenubar = "メニューバーの ⌨️ をクリックして設定",
@@ -272,6 +275,7 @@ local i18n = {
         resumeSync = "▶️ 동기화 재개",
         syncEnabled = "동기화 활성화됨",
         syncDisabled = "동기화 일시정지됨",
+        syncFailed = "동기화 실패",
         loaded = "화면 공유 입력 동기화 도구 로드됨",
         mode = "모드: SSH (ControlMaster로 더 빠르게)",
         clickMenubar = "메뉴바 ⌨️ 아이콘을 클릭하여 설정",
@@ -365,20 +369,6 @@ end
 --------------------------------------------------------------------------------
 -- 工具函數
 --------------------------------------------------------------------------------
-
--- 找到 macism 路徑
-local function findMacism()
-    for _, path in ipairs(macismPaths) do
-        local f = io.open(path, "r")
-        if f then
-            f:close()
-            return path
-        end
-    end
-    return macismPaths[1]
-end
-
-local macismPath = findMacism()
 
 -- 找螢幕共享 App
 local function findScreenSharingApp()
@@ -519,6 +509,7 @@ local function editHostSsh(name)
     )
     if btn == texts.save and ssh ~= "" then
         hostMap[name].ssh = ssh
+        syncStates[name] = nil
         saveHostMap()
         updateMenu()
         hs.alert.show(texts.updated .. ": " .. name)
@@ -529,6 +520,7 @@ local function switchMode(name)
     local config = hostMap[name]
     local newMode = config.mode == "macism" and "toggle" or "macism"
     hostMap[name].mode = newMode
+    syncStates[name] = nil
     saveHostMap()
     updateMenu()
     hs.alert.show(name .. " → " .. getModeIcon(newMode) .. " " .. newMode)
@@ -542,6 +534,7 @@ local function deleteHost(name)
     )
     if btn == texts.delete_btn then
         hostMap[name] = nil
+        syncStates[name] = nil
         saveHostMap()
         updateMenu()
         hs.alert.show(texts.deleted .. ": " .. name)
@@ -557,6 +550,8 @@ function updateMenu()
         { title = statusIcon .. " " .. statusText, disabled = true },
         { title = toggleText, fn = function()
             enabled = not enabled
+            -- 恢復同步時，視為使用者已手動對齊兩邊
+            if enabled then syncStates = {} end
             updateMenu()
             hs.alert.show(enabled and texts.syncEnabled or texts.syncDisabled)
         end },
@@ -647,52 +642,118 @@ end
 -- 輸入法同步
 --------------------------------------------------------------------------------
 
-hs.keycodes.inputSourceChanged(function()
-    -- 檢查是否啟用
-    if not enabled then return end
-    
-    -- 取得目前輸入法
-    local current = hs.keycodes.currentSourceID()
-    
-    -- 跟上次一樣就跳過
-    if current == lastLocalInput then return end
-    lastLocalInput = current
-    
-    -- 只在螢幕共享視窗 focus 時才同步
-    local focusedWindow = getFocusedScreenSharingWindow()
-    if not focusedWindow then return end
-    
-    -- 從視窗標題取得主機名稱
-    local title = focusedWindow:title()
-    local hostName = title:match("^(.-)%s*–") or title
-    
-    -- 找對應的設定
-    local hostConfig = hostMap[hostName]
-    
-    -- 找不到就詢問
-    if not hostConfig then
-        hostConfig = askForHost(hostName)
+-- Toggle 模式用的狀態：遠端只能在兩種輸入法之間來回切
+-- 本機只有兩種輸入法時直接比對 ID；三種以上時只分「英文」與「輸入法」，
+-- 這樣在注音、拼音之間切換不會誤送 Ctrl+Space
+local function toggleState(sourceID)
+    local methods = hs.keycodes.methods() or {}
+    local layouts = hs.keycodes.layouts() or {}
+    if #methods == 0 or #methods + #layouts <= 2 then return sourceID end
+    if not hs.keycodes.currentMethod() or sourceID:find("%.Roman$") then
+        return "latin"
     end
-    
-    if not hostConfig then return end
-    
-    -- Toggle 模式需要防抖動
-    if hostConfig.mode == "toggle" then
-        local now = hs.timer.secondsSinceEpoch()
-        if now - lastTrigger < cooldown then return end
-        lastTrigger = now
-    end
-    
-    -- 根據主機的同步模式執行
+    return "ime"
+end
+
+local function notifyFailure(hostName, state, detail)
+    print("同步失敗 " .. hostName .. ": " .. detail)
+    local now = hs.timer.secondsSinceEpoch()
+    if state.lastAlert and now - state.lastAlert < alertInterval then return end
+    state.lastAlert = now
+    hs.alert.show("⚠️ " .. texts.syncFailed .. ": " .. hostName .. "\n" .. detail, 4)
+end
+
+-- 把遠端同步到 state.desired。每台主機一次只跑一個 SSH，
+-- 執行期間再切換只更新 desired，結束後補送，避免漏送或順序顛倒
+local function pushState(hostName, hostConfig, state)
+    if state.task or state.remote == state.desired then return end
+
+    local target = state.desired
     local cmd
     if hostConfig.mode == "macism" then
-        cmd = macismPath .. " " .. current
+        cmd = "env PATH=" .. remotePath .. " macism '" .. target .. "'"
     else
         cmd = "osascript -e 'tell application \"System Events\" to key code 49 using control down'"
     end
-    
-    hs.task.new(sshCmd, nil, {hostConfig.ssh, cmd}):start()
-    print("同步 [" .. hostConfig.mode .. "] " .. hostName .. ": " .. current)
+
+    local timer
+    local timedOut = false
+    local task = hs.task.new(sshCmd, function(exitCode, _, stdErr)
+        if timer then timer:stop() end
+        state.task = nil
+        -- 執行期間設定被改過或重新對齊，這次的結果作廢
+        if syncStates[hostName] ~= state then return end
+
+        if exitCode == 0 and not timedOut then
+            state.remote = target
+            state.lastAlert = nil
+            if enabled then pushState(hostName, hostConfig, state) end
+        else
+            local detail = timedOut and "SSH timeout"
+                or (stdErr or ""):match("([^\r\n]+)%s*$")
+                or ("exit " .. tostring(exitCode))
+            notifyFailure(hostName, state, detail)
+        end
+    end, { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", hostConfig.ssh, cmd })
+
+    state.task = task
+    if not task or not task:start() then
+        state.task = nil
+        notifyFailure(hostName, state, "ssh")
+        return
+    end
+    timer = hs.timer.doAfter(sshTimeout, function()
+        timedOut = true
+        task:terminate()
+    end)
+    print("同步 [" .. hostConfig.mode .. "] " .. hostName .. ": " .. target)
+end
+
+local lastToggleState = toggleState(hs.keycodes.currentSourceID())
+
+-- 同步目前 focus 的螢幕共享視窗
+-- previous：切換前的 Toggle 狀態，第一次同步時當作遠端的起點
+-- askIfUnknown：遇到沒設定過的主機是否跳出詢問
+local function syncFocusedWindow(previous, askIfUnknown)
+    if not enabled then return end
+
+    local focusedWindow = getFocusedScreenSharingWindow()
+    if not focusedWindow then return end
+
+    -- 從視窗標題取得主機名稱
+    local title = focusedWindow:title()
+    local hostName = title:match("^(.-)%s*–") or title
+
+    local hostConfig = hostMap[hostName]
+    if not hostConfig and askIfUnknown then
+        hostConfig = askForHost(hostName)
+    end
+    if not hostConfig then return end
+
+    local current = hs.keycodes.currentSourceID()
+    local isToggle = hostConfig.mode ~= "macism"
+
+    local state = syncStates[hostName]
+    if not state then
+        state = { remote = isToggle and previous or nil }
+        syncStates[hostName] = state
+    end
+    state.desired = isToggle and toggleState(current) or current
+    pushState(hostName, hostConfig, state)
+end
+
+-- 切換輸入法時同步
+hs.keycodes.inputSourceChanged(function()
+    local previous = lastToggleState
+    lastToggleState = toggleState(hs.keycodes.currentSourceID())
+    syncFocusedWindow(previous, true)
+end)
+
+-- 切回螢幕共享視窗時，補上在其他視窗切換過的輸入法
+-- 用全域變數保留，避免被回收
+screenSharingFilter = hs.window.filter.new(screenSharingNames)
+screenSharingFilter:subscribe(hs.window.filter.windowFocused, function()
+    syncFocusedWindow(lastToggleState, false)
 end)
 
 --------------------------------------------------------------------------------

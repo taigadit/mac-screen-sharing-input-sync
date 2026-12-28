@@ -11,12 +11,13 @@ Newer macOS Screen Sharing has a built-in "Sync Keyboard Language" feature.
 
 Please check: **Screen Sharing App → Settings**, see if this option exists.
 
-- ✅ **Option exists** → Just enable it, no need for this tool
+- ✅ **Option exists** → Try the built-in feature first. If it works, you don't need this tool
+- ⚠️ **Enabled but not working** (e.g. Zhuyin is selected but English letters come out) → Turn the built-in option off and use this tool. Don't run both at once
 - ❌ **Option not found** → Your macOS version is older, please use this tool
 
 **This tool is for:**
 - Local or remote Mac running older macOS without built-in sync feature
-- Backup solution when built-in feature has issues
+- Newer macOS where the built-in sync does not work properly
 
 ## Problem
 
@@ -210,6 +211,8 @@ First time will show a dialog:
 Toggle mode uses Ctrl+Space, which only toggles between inputs.
 
 **Important:** Manually align both sides first (both English or both Zhuyin), then they'll stay synced.
+
+If they ever get out of step, pause sync from the menubar, set both sides to the same input, then resume.
 
 ### Menubar Control
 
