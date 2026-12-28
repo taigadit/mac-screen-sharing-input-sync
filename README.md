@@ -35,21 +35,33 @@
 
 ## 功能特色
 
-- ✅ **精確同步** — macism 模式直接指定輸入法，不會對不齊
-- ✅ **每台主機獨立設定** — 可選 toggle 或 macism 模式
+- ✅ **精確同步** — 直接指定輸入法，切換後再確認一次
+- ✅ **自動判斷模式** — 依遠端的 macOS 版本與 macism 自動選擇，也可以手動指定
 - ✅ **SSH ControlMaster 加速** — 延遲只有 10-50ms
 - ✅ **只在螢幕共享 focus 時觸發** — 不影響其他工作
-- ✅ **自動詢問新主機** — 第一次連線時設定，之後自動記住
+- ✅ **自動詢問新主機** — 第一次連線時輸入 SSH 資訊，之後自動記住
+- ✅ **遠端鎖定時會等待** — 解鎖後自動補上同步
 - ✅ **選單列管理** — 暫停/恢復、新增/編輯/刪除主機
 
 ## 同步模式
 
+預設是**自動判斷**，一般不用設定。第一次點進某台主機的視窗時，工具會透過 SSH 檢查遠端，再選擇模式：
+
+| 遠端狀況 | 使用模式 |
+|---------|---------|
+| macOS 11 以上，有 macism | 🎯 macism |
+| macOS 10.x，有 macism | 🖥️ 只切遠端 |
+| 沒有可用的 macism | 🔄 Toggle |
+
 | 模式 | 圖示 | 說明 | 遠端需求 |
 |-----|------|------|---------|
-| **Toggle** | 🔄 | 送 Ctrl+Space 切換 | 只需 SSH + 授權 |
-| **macism** | 🎯 | 直接指定輸入法 ID，精確同步 | SSH + macism（需 macOS 10.15+） |
+| **macism** | 🎯 | 兩邊切到同一個輸入法 | SSH + 授權 + macism |
+| **只切遠端** | 🖥️ | 本機固定英文，在視窗內切換輸入法時只切遠端。再切一次就回英文 | SSH + macism |
+| **Toggle** | 🔄 | 送 Ctrl+Space 切換，兩邊要先手動對齊 | SSH + 授權 |
 
-**注意：** macism 需要 macOS 10.15 (Catalina) 以上才能安裝。舊版請用 Toggle 模式。
+**為什麼舊系統要「只切遠端」？** 我們實測從 macOS 27.2 連到 10.14.6 時，本機是注音就打不出字；本機維持英文、只把遠端切到注音才正常。使用這個模式時，本機選單列會一直顯示英文，請看遠端畫面的輸入法圖示。
+
+**測試範圍：** 遠端只實測過 macOS 10.14.6 與 27.2，其他版本不保證。如果打不出字，請點選單列 ⌨️ → 主機 → ⚙️ 進階，手動改用其他模式。
 
 ## 系統需求
 
@@ -182,7 +194,7 @@ chmod 600 ~/.ssh/config
 
 ### 步驟三（可選）：遠端安裝 macism
 
-如果遠端是 macOS 10.15+ 且想要精確同步：
+建議安裝，才能精確同步。遠端是 macOS 10.15 以上：
 
 ```bash
 ssh user@遠端IP
@@ -190,7 +202,9 @@ brew tap laishulu/homebrew
 brew install macism
 ```
 
-**注意：** macOS 10.14 (Mojave) 無法安裝 macism，請用 Toggle 模式。
+裝好後點選單列 ⌨️ → 重新載入，工具會重新判斷模式。
+
+**注意：** macOS 10.14 (Mojave) 無法用 Homebrew 安裝 macism，需要自行從[原始碼](https://github.com/laishulu/macism)編譯；沒有 macism 時會使用 Toggle 模式。
 
 ---
 
@@ -205,7 +219,7 @@ brew install macism
 
 第一次會跳出對話框：
 1. 輸入 SSH 連線資訊（例如 `user@192.168.1.100`）
-2. 選擇同步模式（Toggle 或 macism）
+2. 工具自動判斷同步模式
 3. 設定會自動儲存，下次不用再輸入
 
 ### Toggle 模式注意事項
@@ -223,7 +237,7 @@ Toggle 模式是用 Ctrl+Space 切換，只能來回 toggle。
 - ⏸️ 暫停/恢復同步
 - 📋 管理主機列表
 - ➕ 新增主機
-- 🔄/🎯 切換同步模式
+- ⚙️ 進階：手動指定同步模式
 
 ---
 
@@ -236,7 +250,7 @@ Toggle 模式是用 Ctrl+Space 切換，只能來回 toggle。
 
 ```lua
 return {
-    ["Akane的Mac mini"] = { ssh = "user@192.168.100.4", mode = "macism" },
+    ["MacBook 辦公室"] = { ssh = "user@192.168.1.101", mode = "auto" },
     ["辦公室 iMac"] = { ssh = "user@192.168.1.100", mode = "toggle" },
 }
 ```
@@ -263,12 +277,12 @@ return {
 
 ### Q: 輸入法對不齊？
 
-- **macism 模式**：會直接指定輸入法，不會對不齊
+- **macism／只切遠端**：會直接指定輸入法，不用手動對齊
 - **Toggle 模式**：使用前先手動對齊，之後就會同步
 
 ### Q: macism 安裝失敗？
 
-macism 需要 macOS 10.15 (Catalina) 以上。如果遠端是 Mojave (10.14)，只能用 Toggle 模式。
+用 Homebrew 安裝需要 macOS 10.15 (Catalina) 以上。遠端如果是 Mojave (10.14)，需要自行編譯，或使用 Toggle 模式。
 
 ### Q: 延遲很長？
 
@@ -280,10 +294,10 @@ macism 需要 macOS 10.15 (Catalina) 以上。如果遠端是 Mojave (10.14)，�
 
 ### Q: 遠端的輸入法切換快捷鍵不是 Ctrl+Space？
 
-編輯 `~/.hammerspoon/init.lua`，找到這行：
+編輯 `~/.hammerspoon/init.lua`，搜尋 `key code 49`，macism 和 Toggle 模式各有一處：
 
 ```lua
-cmd = "osascript -e 'tell application \"System Events\" to key code 49 using control down'"
+key code 49 using
 ```
 
 修改 key code 和 modifier：
