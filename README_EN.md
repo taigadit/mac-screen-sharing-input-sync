@@ -33,21 +33,33 @@ This happens because Screen Sharing sends "processed characters" instead of raw 
 
 ## Features
 
-- ✅ **Exact Sync** — macism mode directly specifies input method, never misaligned
-- ✅ **Per-host Settings** — Choose toggle or macism mode for each host
+- ✅ **Exact Sync** — Selects a specific input method and checks that the switch happened
+- ✅ **Automatic Mode** — Picks a mode from the remote macOS version and macism; you can also set it by hand
 - ✅ **SSH ControlMaster Acceleration** — Only 10-50ms latency
 - ✅ **Focus-aware** — Only triggers when Screen Sharing window is focused
-- ✅ **Auto-detect New Hosts** — Configure on first connection, remembered afterwards
+- ✅ **Auto-detect New Hosts** — Enter the SSH info on first connection, remembered afterwards
+- ✅ **Waits While Locked** — Catches up once the remote Mac is unlocked
 - ✅ **Menubar Control** — Pause/resume, add/edit/delete hosts
 
 ## Sync Modes
 
+The default is **Automatic**, so there is normally nothing to set. The first time you click into a host's window, the tool checks the remote over SSH and picks a mode:
+
+| Remote Mac | Mode Used |
+|------------|-----------|
+| macOS 11 or later, with macism | 🎯 macism |
+| macOS 10.x, with macism | 🖥️ Remote only |
+| No working macism | 🔄 Toggle |
+
 | Mode | Icon | Description | Remote Requirement |
 |------|------|-------------|-------------------|
-| **Toggle** | 🔄 | Send Ctrl+Space to toggle | SSH + Accessibility permission |
-| **macism** | 🎯 | Directly specify input method ID | SSH + macism (requires macOS 10.15+) |
+| **macism** | 🎯 | Switches both sides to the same input method | SSH + Accessibility permission + macism |
+| **Remote only** | 🖥️ | Local stays English; switching input inside the window only switches the remote. Switch again to return to English | SSH + macism |
+| **Toggle** | 🔄 | Sends Ctrl+Space; align both sides by hand first | SSH + Accessibility permission |
 
-**Note:** macism requires macOS 10.15 (Catalina) or later. Use Toggle mode for older versions.
+**Why "Remote only" for older systems?** In our tests from macOS 27.2 to 10.14.6, nothing could be typed while the local input was Zhuyin. Keeping the local side in English and switching only the remote worked. In this mode the local menubar always shows English, so check the input icon on the remote screen.
+
+**Tested with:** Only macOS 10.14.6 and 27.2 have been tested as the remote. Other versions are not guaranteed. If typing doesn't work, choose another mode from menubar ⌨️ → host → ⚙️ Advanced.
 
 ## Requirements
 
@@ -180,7 +192,7 @@ Click Hammerspoon icon (🔨) in menubar → Reload Config
 
 ### Step 3 (Optional): Install macism on Remote
 
-If remote is macOS 10.15+ and you want exact sync:
+Recommended for exact sync. On macOS 10.15 or later:
 
 ```bash
 ssh user@remote-IP
@@ -188,7 +200,9 @@ brew tap laishulu/homebrew
 brew install macism
 ```
 
-**Note:** macOS 10.14 (Mojave) cannot install macism. Use Toggle mode instead.
+After installing, click ⌨️ in the menubar → Reload so the mode is detected again.
+
+**Note:** On macOS 10.14 (Mojave), macism cannot be installed with Homebrew and has to be built from [source](https://github.com/laishulu/macism). Without macism, Toggle mode is used.
 
 ---
 
@@ -203,7 +217,7 @@ brew install macism
 
 First time will show a dialog:
 1. Enter SSH connection info (e.g., `user@192.168.1.100`)
-2. Select sync mode (Toggle or macism)
+2. The sync mode is detected automatically
 3. Settings are saved automatically
 
 ### Toggle Mode Note
@@ -221,7 +235,7 @@ If they ever get out of step, pause sync from the menubar, set both sides to the
 - ⏸️ Pause/resume sync
 - 📋 Manage host list
 - ➕ Add host
-- 🔄/🎯 Switch sync mode
+- ⚙️ Advanced: set the sync mode by hand
 
 ---
 
@@ -243,12 +257,12 @@ If they ever get out of step, pause sync from the menubar, set both sides to the
 
 ### Q: Input methods misaligned?
 
-- **macism mode**: Directly specifies input method, won't misalign
+- **macism / Remote only**: Selects a specific input method, no manual alignment needed
 - **Toggle mode**: Manually align first, then they'll stay synced
 
 ### Q: macism installation failed?
 
-macism requires macOS 10.15 (Catalina) or later. Use Toggle mode for Mojave (10.14).
+Installing with Homebrew requires macOS 10.15 (Catalina) or later. On Mojave (10.14), build it from source or use Toggle mode.
 
 ### Q: High latency?
 
